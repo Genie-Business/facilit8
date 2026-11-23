@@ -11,6 +11,7 @@ import {
 } from "@/lib/actions/merged-training.actions";
 import { JoinForm } from "@/components/merged-training/join-form";
 import { PayShareForm } from "@/components/merged-training/pay-share-form";
+import { checkoutPrice } from "@/lib/paystack/checkout-fees";
 import { StageTracker } from "@/components/merged-training/stage-tracker";
 import { RaiseDisputeForm } from "@/components/events/raise-dispute-form";
 import { mergedTrainingProgress } from "@/lib/utils/merged-training-stages";
@@ -197,7 +198,11 @@ export default async function MergedTrainingDetailPage({ params }: { params: Pro
             {canJoin && <JoinForm slug={mergedEvent.slug} remainingSlots={remainingSlots} />}
 
             {myParticipant && !myParticipant.hasPaid && (
-              <PayShareForm slug={mergedEvent.slug} mergedTrainingEventId={mergedEvent.id} />
+              <PayShareForm
+                slug={mergedEvent.slug}
+                mergedTrainingEventId={mergedEvent.id}
+                price={checkoutPrice(myParticipant.numDelegates * Number(mergedEvent.pricePerDelegate))}
+              />
             )}
 
             <Link href={`/merged-trainings/${mergedEvent.slug}/applications`} className="btn btn--secondary">

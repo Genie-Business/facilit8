@@ -6,10 +6,12 @@ import { fundingLegs } from "@/lib/ledger/journals";
 interface FundResult {
   success: boolean;
   error?: string;
+  /** The event was already funded, so nothing was done (and nothing charged). */
+  alreadyDone?: boolean;
 }
 
 /**
- * Moves the event's training budget from the Event Manager's wallet into escrow. Mirrors Django's
+ * Moves the event's training budget, paid for through checkout, into escrow. Mirrors Django's
  * confirm_standard_training_payment. On success, the event becomes APPROVED/paymentConfirmed — this
  * is the real gate for visibility to facilitators.
  *
@@ -20,14 +22,10 @@ interface FundResult {
 export async function fundTrainingEvent(eventId: string, userId: string): Promise<FundResult> {
   const event = await prisma.trainingEvent.findUnique({
     where: { id: eventId },
-    include: { company: { select: { id: true, depositAccountId: true } } },
   });
   if (!event) return { success: false, error: "Event not found." };
   if (event.companyId !== userId) return { success: false, error: "This isn't your event." };
-  if (event.paymentConfirmed) return { success: false, error: "This event is already funded." };
-  if (!event.company.depositAccountId) {
-    return { success: false, error: "Your wallet isn't set up yet. Complete KYC first." };
-  }
+  if (event.paymentConfirmed) return { success: false, error: "This event is already funded.", alreadyDone: true };
 
   const amount = Number(event.trainingBudget);
   const reference = `evtfund_${event.id}`;
@@ -59,6 +57,10 @@ export async function fundTrainingEvent(eventId: string, userId: string): Promis
     });
     return { success: true };
   } catch (err) {
-    return { success: false, error: describeLedgerError(err, "Funding failed. Please try again.") };
+    return {
+      success: false,
+      error: describeLedgerError(err, "Funding failed. Please try again."),
+      alreadyDone: err instanceof AlreadyDoneError,
+    };
   }
 }

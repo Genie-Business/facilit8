@@ -6,6 +6,7 @@ import { hasChatAccess } from "@/lib/services/chat.service";
 import { getActiveChatPricing } from "@/lib/services/chat-payment.service";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { PayForChatForm } from "@/components/chat/pay-for-chat-form";
+import { checkoutPrice } from "@/lib/paystack/checkout-fees";
 
 export default async function ChatPaymentPage({
   params,
@@ -46,7 +47,7 @@ export default async function ChatPaymentPage({
         </CardContent>
 
         {session.user.role === "EVENT_MANAGER" ? (
-          <PayForChatForm conversationSlug={conversation.slug} />
+          <PayForChatForm conversationSlug={conversation.slug} price={checkoutPrice(Number(pricing.amount))} />
         ) : (
           <CardFooter>
             <p className="text-sm text-muted-foreground">

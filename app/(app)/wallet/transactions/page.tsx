@@ -1,9 +1,14 @@
+import { redirect } from "next/navigation";
+
 import { auth } from "@/lib/auth";
+import { walletsEnabled } from "@/lib/wallet/mode";
 import { prisma } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 export default async function TransactionsPage() {
+  // Wallets are off until Facilit8 has a registered Paystack business: payments and payouts live here instead.
+  if (!walletsEnabled()) redirect("/payments");
   const session = await auth();
   if (!session) return null;
 

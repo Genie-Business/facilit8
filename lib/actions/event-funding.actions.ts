@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { auth } from "@/lib/auth";
-import { fundTrainingEvent } from "@/lib/services/event-funding.service";
+import { startEventFundingCheckout } from "@/lib/services/checkout-starters.service";
 import { payFacilitatorForEvent } from "@/lib/services/payout.service";
 import { ActionState } from "@/lib/actions/shared";
 import { siteUrl } from "@/lib/site";
@@ -19,11 +19,12 @@ export async function fundEventAction(_prev: ActionState, formData: FormData): P
     return { error: "Missing event." };
   }
 
-  const result = await fundTrainingEvent(eventId, session.user.id);
+  // Funding means paying: send the event manager to Paystack's checkout. The event is funded when the
+  // payment is confirmed (see /pay/return and the Paystack webhook), not here.
+  const result = await startEventFundingCheckout(eventId, session.user.id);
   if (!result.success) return { error: result.error };
 
-  revalidatePath(`/events/${slug}`);
-  redirect(`/events/${slug}`);
+  redirect(result.url);
 }
 
 export async function completeEventAction(formData: FormData): Promise<void> {

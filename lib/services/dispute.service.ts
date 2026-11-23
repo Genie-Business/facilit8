@@ -1,9 +1,10 @@
 import { prisma } from "@/lib/db";
 import { AlreadyDoneError, describeLedgerError } from "@/lib/ledger/errors";
 import { inLedgerTransaction, postJournal } from "@/lib/ledger/ledger.service";
-import { refundLegs } from "@/lib/ledger/journals";
+import { refundQueuedLegs } from "@/lib/ledger/journals";
 import { roundKobo } from "./payout-math";
 import { createNotification } from "./notification.service";
+import { createPayoutRequest } from "./payout-request.service";
 
 interface DisputeResult {
   success: boolean;
@@ -123,7 +124,6 @@ export async function resolveDispute(input: ResolveDisputeInput): Promise<Disput
           isPaid: true,
           trainingBudget: true,
           companyId: true,
-          company: { select: { depositAccountId: true } },
         },
       },
       mergedTrainingEvent: {
@@ -132,7 +132,6 @@ export async function resolveDispute(input: ResolveDisputeInput): Promise<Disput
           title: true,
           isPaid: true,
           initiatorId: true,
-          initiator: { select: { depositAccountId: true } },
           participants: { select: { amountPaid: true } },
         },
       },
@@ -158,11 +157,6 @@ export async function resolveDispute(input: ResolveDisputeInput): Promise<Disput
       };
     }
 
-    const depositAccountId = dispute.trainingEvent
-      ? dispute.trainingEvent.company.depositAccountId
-      : dispute.mergedTrainingEvent!.initiator.depositAccountId;
-    if (!depositAccountId) return { success: false, error: "The recipient's wallet isn't set up." };
-
     const amount = roundKobo(
       dispute.trainingEvent
         ? Number(dispute.trainingEvent.trainingBudget)
@@ -181,9 +175,20 @@ export async function resolveDispute(input: ResolveDisputeInput): Promise<Disput
         if (claimed.count !== 1) throw new AlreadyDoneError("This has already been paid out or refunded.");
 
         await postJournal(
-          { reference, type: "REFUND", description: `Dispute refund for "${target.title}"`, legs: refundLegs(recipientId, amount) },
+          { reference, type: "REFUND", description: `Dispute refund for "${target.title}"`, legs: refundQueuedLegs(amount) },
           tx
         );
+        // The refund waits in the payout queue until an admin sends it to the buyer's bank account.
+        await createPayoutRequest(tx, {
+          reference: `po_${reference}`,
+          kind: "REFUND",
+          userId: recipientId,
+          amount,
+          description: `Dispute refund for "${target.title}"`,
+          ...(dispute.trainingEvent
+            ? { trainingEventId: dispute.trainingEvent.id }
+            : { mergedTrainingEventId: dispute.mergedTrainingEvent!.id }),
+        });
         await tx.transaction.create({
           data: {
             userId: recipientId,
@@ -228,7 +233,7 @@ export async function resolveDispute(input: ResolveDisputeInput): Promise<Disput
 
   const message =
     input.status === "RESOLVED_REFUNDED"
-      ? `You've been refunded ₦${refundedAmount.toLocaleString()} for "${target.title}" after your dispute was resolved.`
+      ? `Your dispute for "${target.title}" was resolved in your favour: ₦${refundedAmount.toLocaleString()} is on its way back to your bank account.`
       : `Your dispute for "${target.title}" has been reviewed: no refund was issued.`;
 
   await createNotification({

@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { fetchCustomerDedicatedAccount, readDedicatedAccount, toE164 } from "./api";
+import { fetchCustomerDedicatedAccount, initializeTransaction, normalizeTransactionStatus, readDedicatedAccount, toE164, verifyTransaction } from "./api";
 import { isDefinitiveFailure, PaystackApiError } from "./client";
 import { isFacilit8Event } from "./event-ownership";
 import { WITHDRAWAL_REFERENCE_PREFIX } from "./references";
@@ -207,6 +207,11 @@ describe("isFacilit8Event", () => {
     expect(isFacilit8Event({ event: "charge.success", data: { authorization: { channel: "dedicated_nuban" } } })).toBe(true);
   });
 
+  it("keeps the checkout payments we started, recognised by our reference", () => {
+    expect(isFacilit8Event({ event: "charge.success", data: { channel: "card", reference: "f8c_mabc123xyz" } })).toBe(true);
+    expect(isFacilit8Event({ event: "charge.success", data: { channel: "bank", reference: "F8C_MABC123XYZ" } })).toBe(true);
+  });
+
   it("drops card and other payments that belong to someone else", () => {
     expect(isFacilit8Event({ event: "charge.success", data: { channel: "card", reference: "PAY-1" } })).toBe(false);
     expect(isFacilit8Event({ event: "charge.success", data: { authorization: { channel: "bank_transfer" } } })).toBe(false);
@@ -231,5 +236,65 @@ describe("isFacilit8Event", () => {
 
   it("agrees with the withdrawal reference prefix the service uses", () => {
     expect(WITHDRAWAL_REFERENCE_PREFIX).toBe("wd-");
+  });
+});
+
+describe("checkout calls", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete process.env.PAYSTACK_SECRET_KEY;
+  });
+
+  it("starts a checkout in kobo with our reference, the buyer's email and the return address", async () => {
+    process.env.PAYSTACK_SECRET_KEY = "sk_test_x";
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ status: true, data: { authorization_url: "https://checkout.paystack.com/abc", access_code: "abc", reference: "f8c_ref" } }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await initializeTransaction({ email: "ada@example.com", amountNaira: 50_762.15, reference: "f8c_ref", callbackUrl: "https://app.example/pay/return", metadata: { purpose: "EVENT_FUNDING" } });
+
+    expect(result).toEqual({ authorizationUrl: "https://checkout.paystack.com/abc", accessCode: "abc", reference: "f8c_ref" });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(String(url)).toBe("https://api.paystack.co/transaction/initialize");
+    expect(JSON.parse(String(init.body))).toEqual({
+      email: "ada@example.com",
+      amount: 5_076_215,
+      currency: "NGN",
+      reference: "f8c_ref",
+      callback_url: "https://app.example/pay/return",
+      metadata: { purpose: "EVENT_FUNDING" },
+    });
+  });
+
+  it("reads a verified payment: amounts in naira, Paystack's own fee when it reports one", async () => {
+    process.env.PAYSTACK_SECRET_KEY = "sk_test_x";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ status: true, data: { status: "success", reference: "f8c_ref", id: 4099260516, amount: 5_076_215, fees: 17_615, channel: "card" } }), { status: 200 })));
+    expect(await verifyTransaction("f8c_ref")).toEqual({
+      status: "success",
+      reference: "f8c_ref",
+      transactionId: "4099260516",
+      amountNaira: 50_762.15,
+      feeNaira: 176.15,
+      channel: "card",
+    });
+  });
+
+  it("says the fee is unknown when Paystack doesn't report one", async () => {
+    process.env.PAYSTACK_SECRET_KEY = "sk_test_x";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ status: true, data: { status: "success", id: 1, amount: 100_000, fees: null } }), { status: 200 })));
+    expect((await verifyTransaction("f8c_ref"))?.feeNaira).toBeNull();
+  });
+
+  it("returns null for a reference Paystack doesn't know, and lets other failures through", async () => {
+    process.env.PAYSTACK_SECRET_KEY = "sk_test_x";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ status: false, message: "Transaction reference not found" }), { status: 404 })));
+    expect(await verifyTransaction("nope")).toBeNull();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ status: false, message: "Invalid key" }), { status: 401 })));
+    await expect(verifyTransaction("f8c_ref")).rejects.toThrow(/Invalid key/);
+  });
+
+  it("reduces Paystack's states to success, failed or pending", () => {
+    expect(normalizeTransactionStatus("success")).toBe("success");
+    for (const failed of ["failed", "abandoned", "reversed", "FAILED"]) expect(normalizeTransactionStatus(failed)).toBe("failed");
+    for (const pending of ["ongoing", "pending", "processing", "queued", undefined]) expect(normalizeTransactionStatus(pending)).toBe("pending");
   });
 });

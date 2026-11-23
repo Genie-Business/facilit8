@@ -230,6 +230,86 @@ export async function verifyTransfer(reference: string): Promise<{ status: Trans
   return { status: normalizeTransferStatus(data.status), transferCode: data.transfer_code ?? null };
 }
 
+// ---------- checkout (hosted payment page) ----------
+
+export interface InitializedCheckout {
+  authorizationUrl: string;
+  accessCode: string;
+  reference: string;
+}
+
+/**
+ * Starts a hosted checkout. The buyer is sent to `authorizationUrl`, pays by card, bank transfer or USSD,
+ * and Paystack sends them back to `callbackUrl`. `reference` is OUR key for the payment: Paystack refuses
+ * to reuse one, so initialising the same reference twice can't create two charges.
+ */
+export async function initializeTransaction(input: {
+  email: string;
+  amountNaira: number;
+  reference: string;
+  callbackUrl: string;
+  metadata?: Record<string, unknown>;
+}): Promise<InitializedCheckout> {
+  const data = await paystackRequest<{ authorization_url: string; access_code: string; reference: string }>("/transaction/initialize", {
+    method: "POST",
+    body: {
+      email: input.email,
+      amount: KOBO(input.amountNaira),
+      currency: "NGN",
+      reference: input.reference,
+      callback_url: input.callbackUrl,
+      metadata: input.metadata,
+    },
+  });
+  return { authorizationUrl: data.authorization_url, accessCode: data.access_code, reference: data.reference ?? input.reference };
+}
+
+export type VerifiedTransactionStatus = "success" | "failed" | "pending";
+
+export interface VerifiedTransaction {
+  status: VerifiedTransactionStatus;
+  reference: string;
+  transactionId: string | null;
+  /** What the buyer was charged. */
+  amountNaira: number;
+  /** Paystack's fee on it, when it says; null when it doesn't. */
+  feeNaira: number | null;
+  channel: string | null;
+}
+
+/** Paystack's own words for a payment's state, reduced to the three that matter here. */
+export function normalizeTransactionStatus(status: string | undefined): VerifiedTransactionStatus {
+  const value = (status ?? "").toLowerCase();
+  if (value === "success") return "success";
+  if (value === "failed" || value === "abandoned" || value === "reversed") return "failed";
+  return "pending";
+}
+
+/** Asks Paystack what became of a checkout, by our reference. Null when Paystack has never heard of it. */
+export async function verifyTransaction(reference: string): Promise<VerifiedTransaction | null> {
+  try {
+    const data = await paystackRequest<{
+      status?: string;
+      reference?: string;
+      id?: number | string;
+      amount?: number;
+      fees?: number | null;
+      channel?: string | null;
+    }>(`/transaction/verify/${encodeURIComponent(reference)}`);
+    return {
+      status: normalizeTransactionStatus(data.status),
+      reference: data.reference ?? reference,
+      transactionId: data.id === undefined || data.id === null ? null : String(data.id),
+      amountNaira: NAIRA(data.amount),
+      feeNaira: typeof data.fees === "number" && data.fees > 0 ? NAIRA(data.fees) : null,
+      channel: data.channel ?? null,
+    };
+  } catch (err) {
+    if (err instanceof PaystackApiError && err.kind === "api" && err.status === 404) return null;
+    throw err;
+  }
+}
+
 // ---------- balance ----------
 
 /** Paystack's NGN balance in naira, or null if it couldn't be read. */

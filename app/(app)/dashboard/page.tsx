@@ -15,12 +15,10 @@ import {
 
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { getWalletBalance } from "@/lib/services/wallet.service";
 import { describeEventCreationBlock } from "@/lib/organization/event-creation-access";
 import { getEventCreationAccess, getUserOrganizationMembership, listPendingMembershipRequests } from "@/lib/services/organization.service";
 import { eventStatus } from "@/lib/utils/event-status";
 import { MembershipRequestRow } from "@/components/dashboard/membership-request-row";
-import { CopyButton } from "@/components/ui/copy-button";
 import { siteUrl } from "@/lib/site";
 
 const EVENT_MANAGER_ACTIONS = [
@@ -99,7 +97,13 @@ export default async function DashboardPage() {
     pendingRequests,
     onboarding,
   ] = await Promise.all([
-    getWalletBalance(userId),
+    role === "EVENT_MANAGER"
+      ? prisma.transaction
+          .aggregate({ where: { userId, type: "FUNDING", status: "SUCCESS" }, _sum: { amount: true } })
+          .then((row) => Number(row._sum.amount ?? 0))
+      : prisma.payoutRequest
+          .aggregate({ where: { userId, status: "PENDING" }, _sum: { amount: true } })
+          .then((row) => Number(row._sum.amount ?? 0)),
     role === "PROFESSIONAL"
       ? Promise.resolve([])
       : prisma.trainingEvent.findMany({ where: upcomingWhere, orderBy: { startDate: "asc" }, take: 4 }),
@@ -111,7 +115,7 @@ export default async function DashboardPage() {
     isEventManager ? listPendingMembershipRequests(userId) : Promise.resolve([]),
     prisma.user.findUnique({
       where: { id: userId },
-      select: { firstName: true, onboardingSkippedAt: true, onboardingCompletedAt: true, vaAccountNumber: true, vaBankName: true },
+      select: { firstName: true, onboardingSkippedAt: true, onboardingCompletedAt: true },
     }),
   ]);
 
@@ -201,24 +205,15 @@ export default async function DashboardPage() {
               <div className="kpi-icon primary">
                 <Wallet />
               </div>
-              <div className="kpi-label">Wallet balance</div>
+              <div className="kpi-label">{isEventManager ? "Paid into events" : "On its way to your bank"}</div>
             </div>
           </div>
           <div className="kpi-value" style={{ fontSize: 30 }}>
             ₦{balance.toLocaleString()}
           </div>
-          {onboarding?.vaAccountNumber && (
-            <div className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
-              <span className="truncate">
-                {onboarding.vaBankName ?? "Account"} ·{" "}
-                <span className="font-mono tracking-wide text-foreground tabular-nums">{onboarding.vaAccountNumber}</span>
-              </span>
-              <CopyButton value={onboarding.vaAccountNumber} label="Copy account number" iconOnly variant="ghost" size="xs" />
-            </div>
-          )}
           <div className="kpi-compare">
-            <Link href="/wallet" className="card-action">
-              View wallet <ArrowRight style={{ height: 12, width: 12 }} />
+            <Link href="/payments" className="card-action">
+              View payments <ArrowRight style={{ height: 12, width: 12 }} />
             </Link>
           </div>
         </article>
@@ -268,7 +263,7 @@ export default async function DashboardPage() {
           </div>
           <div className="kpi-value">{transactionCount}</div>
           <div className="kpi-compare">
-            <Link href="/wallet/transactions" className="card-action">
+            <Link href="/payments" className="card-action">
               View history <ArrowRight style={{ height: 12, width: 12 }} />
             </Link>
           </div>
@@ -382,7 +377,7 @@ export default async function DashboardPage() {
               <span className="eyebrow">Ledger</span>
               <h2 className="card-title">Recent transactions</h2>
             </div>
-            <Link className="card-action" href="/wallet/transactions">
+            <Link className="card-action" href="/payments">
               View all
               <ArrowRight style={{ height: 12, width: 12 }} />
             </Link>

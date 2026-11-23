@@ -1,8 +1,9 @@
 import { prisma } from "@/lib/db";
 import { AlreadyDoneError, describeLedgerError } from "@/lib/ledger/errors";
 import { inLedgerTransaction, postJournal } from "@/lib/ledger/ledger.service";
-import { payoutLegs } from "@/lib/ledger/journals";
+import { payoutQueuedLegs } from "@/lib/ledger/journals";
 import { calculateFee } from "./fee.service";
+import { createPayoutRequest, hasBankAccount, NO_BANK_ACCOUNT_MESSAGE } from "./payout-request.service";
 import { createNotification } from "./notification.service";
 import { getConfirmedCoFacilitators } from "./merged-training-co-facilitator.service";
 import { createAutoProfessionalDevelopment } from "./professional-development.service";
@@ -17,6 +18,37 @@ interface PayoutResult {
 async function payoutAmounts(scope: "FACILITATOR_PAYOUT" | "MERGED_TRAINING_PAYOUT", gross: number) {
   const feeAmount = roundKobo(await calculateFee(scope, gross));
   return { feeAmount, netAmount: roundKobo(gross - feeAmount) };
+}
+
+/**
+ * Releases facilitators' pay from escrow into the payout queue: one journal for the whole payout, and one
+ * request per person for an admin to pay by bank transfer. Call it inside the transaction that claims the
+ * payout, so the money, the claim and the requests commit together or not at all.
+ */
+async function queueFacilitatorPayouts(
+  tx: Parameters<Parameters<typeof inLedgerTransaction>[0]>[0],
+  input: {
+    reference: string;
+    description: string;
+    payees: { userId: string; amount: number }[];
+    fee: number;
+    trainingEventId?: string;
+    mergedTrainingEventId?: string;
+  }
+) {
+  const net = roundKobo(input.payees.reduce((sum, payee) => sum + payee.amount, 0));
+  await postJournal({ reference: input.reference, type: "PAYOUT", description: input.description, legs: payoutQueuedLegs({ net, fee: input.fee }) }, tx);
+  for (const payee of input.payees) {
+    await createPayoutRequest(tx, {
+      reference: `po_${input.reference}_${payee.userId}`,
+      kind: "FACILITATOR_PAYOUT",
+      userId: payee.userId,
+      amount: payee.amount,
+      description: input.description,
+      trainingEventId: input.trainingEventId,
+      mergedTrainingEventId: input.mergedTrainingEventId,
+    });
+  }
 }
 
 /**
@@ -71,7 +103,7 @@ export async function payFacilitatorForEvent(eventId: string, requesterId: strin
   const event = await prisma.trainingEvent.findUnique({
     where: { id: eventId },
     include: {
-      selectedTrainer: { select: { id: true, depositAccountId: true } },
+      selectedTrainer: { select: { id: true, linkedBankCode: true, linkedAccountNumber: true, linkedAccountName: true } },
       milestones: { select: { id: true } },
     },
   });
@@ -87,8 +119,8 @@ export async function payFacilitatorForEvent(eventId: string, requesterId: strin
   if (event.approval !== "APPROVED") {
     return { success: false, error: "This event hasn't been funded yet." };
   }
-  if (!event.selectedTrainer.depositAccountId) {
-    return { success: false, error: "The facilitator's wallet isn't set up yet." };
+  if (!hasBankAccount(event.selectedTrainer)) {
+    return { success: false, error: `The facilitator ${NO_BANK_ACCOUNT_MESSAGE}. Ask them to add one under Settings, then try again.` };
   }
 
   const grossAmount = Number(event.trainingBudget);
@@ -106,15 +138,13 @@ export async function payFacilitatorForEvent(eventId: string, requesterId: strin
       });
       if (claimed.count !== 1) throw new AlreadyDoneError("This event has already been paid out.");
 
-      await postJournal(
-        {
-          reference,
-          type: "PAYOUT",
-          description: `Facilitator payment for "${event.title}"`,
-          legs: payoutLegs({ payees: [{ userId: trainerId, amount: netAmount }], fee: feeAmount }),
-        },
-        tx
-      );
+      await queueFacilitatorPayouts(tx, {
+        reference,
+        description: `Facilitator payment for "${event.title}"`,
+        payees: [{ userId: trainerId, amount: netAmount }],
+        fee: feeAmount,
+        trainingEventId: event.id,
+      });
       await tx.trainingPayment.create({
         data: {
           targetType: "TRAINING_EVENT",
@@ -148,7 +178,8 @@ export async function payFacilitatorForEvent(eventId: string, requesterId: strin
   await createNotification({
     userId: trainerId,
     notificationType: "PAYMENT_CONFIRMED",
-    message: `You've been paid ₦${netAmount.toLocaleString()} (after ₦${feeAmount.toLocaleString()} platform fee) for facilitating "${event.title}".`,
+    message: `₦${netAmount.toLocaleString()} (after ₦${feeAmount.toLocaleString()} platform fee) is on its way to your bank account for facilitating "${event.title}".`,
+    link: "/payments",
   });
 
   // Auto-populate the facilitator's Professional Development history — never lets a
@@ -175,7 +206,7 @@ export async function payFacilitatorForMilestone(milestoneId: string, requesterI
     include: {
       trainingEvent: {
         include: {
-          selectedTrainer: { select: { id: true, depositAccountId: true } },
+          selectedTrainer: { select: { id: true, linkedBankCode: true, linkedAccountNumber: true, linkedAccountName: true } },
           milestones: true,
         },
       },
@@ -190,8 +221,8 @@ export async function payFacilitatorForMilestone(milestoneId: string, requesterI
     return { success: false, error: "No facilitator has been selected for this event." };
   }
   if (event.approval !== "APPROVED") return { success: false, error: "This event hasn't been funded yet." };
-  if (!event.selectedTrainer.depositAccountId) {
-    return { success: false, error: "The facilitator's wallet isn't set up yet." };
+  if (!hasBankAccount(event.selectedTrainer)) {
+    return { success: false, error: `The facilitator ${NO_BANK_ACCOUNT_MESSAGE}. Ask them to add one under Settings, then try again.` };
   }
 
   const milestoneTotal = event.milestones.reduce((sum, m) => sum + Number(m.amount), 0);
@@ -215,15 +246,13 @@ export async function payFacilitatorForMilestone(milestoneId: string, requesterI
       });
       if (claimed.count !== 1) throw new AlreadyDoneError("This milestone has already been paid out.");
 
-      await postJournal(
-        {
-          reference,
-          type: "PAYOUT",
-          description: `Milestone payment for "${event.title}": ${milestone.title}`,
-          legs: payoutLegs({ payees: [{ userId: trainerId, amount: netAmount }], fee: feeAmount }),
-        },
-        tx
-      );
+      await queueFacilitatorPayouts(tx, {
+        reference,
+        description: `Milestone payment for "${event.title}": ${milestone.title}`,
+        payees: [{ userId: trainerId, amount: netAmount }],
+        fee: feeAmount,
+        trainingEventId: event.id,
+      });
       await tx.trainingPayment.create({
         data: {
           targetType: "TRAINING_EVENT",
@@ -263,7 +292,8 @@ export async function payFacilitatorForMilestone(milestoneId: string, requesterI
   await createNotification({
     userId: trainerId,
     notificationType: "PAYMENT_CONFIRMED",
-    message: `You've been paid ₦${netAmount.toLocaleString()} for the "${milestone.title}" milestone of "${event.title}".`,
+    message: `₦${netAmount.toLocaleString()} for the "${milestone.title}" milestone of "${event.title}" is on its way to your bank account.`,
+    link: "/payments",
   });
 
   if (allPaidOut) {
@@ -280,7 +310,9 @@ export async function payFacilitatorForMilestone(milestoneId: string, requesterI
 
 interface Payee {
   id: string;
-  depositAccountId: string | null;
+  linkedBankCode: string | null;
+  linkedAccountNumber: string | null;
+  linkedAccountName: string | null;
   label: string;
 }
 
@@ -299,7 +331,7 @@ export async function payFacilitatorForMergedTrainingEvent(
   const session = await prisma.mergedTrainingEvent.findUnique({
     where: { id: mergedTrainingEventId },
     include: {
-      selectedTrainer: { select: { id: true, depositAccountId: true, firstName: true, lastName: true } },
+      selectedTrainer: { select: { id: true, linkedBankCode: true, linkedAccountNumber: true, linkedAccountName: true, firstName: true, lastName: true } },
       participants: true,
     },
   });
@@ -317,18 +349,22 @@ export async function payFacilitatorForMergedTrainingEvent(
   const payees: Payee[] = [
     {
       id: session.selectedTrainer.id,
-      depositAccountId: session.selectedTrainer.depositAccountId,
+      linkedBankCode: session.selectedTrainer.linkedBankCode,
+      linkedAccountNumber: session.selectedTrainer.linkedAccountNumber,
+      linkedAccountName: session.selectedTrainer.linkedAccountName,
       label: `${session.selectedTrainer.firstName} ${session.selectedTrainer.lastName}`,
     },
     ...confirmedCoFacilitators.map((c) => ({
       id: c.facilitator.id,
-      depositAccountId: c.facilitator.depositAccountId,
+      linkedBankCode: c.facilitator.linkedBankCode,
+      linkedAccountNumber: c.facilitator.linkedAccountNumber,
+      linkedAccountName: c.facilitator.linkedAccountName,
       label: `${c.facilitator.firstName} ${c.facilitator.lastName}`,
     })),
   ];
 
-  const missingWallet = payees.find((p) => !p.depositAccountId);
-  if (missingWallet) return { success: false, error: `${missingWallet.label}'s wallet isn't set up yet.` };
+  const missingBank = payees.find((p) => !hasBankAccount(p));
+  if (missingBank) return { success: false, error: `${missingBank.label} ${NO_BANK_ACCOUNT_MESSAGE}. Ask them to add one under Settings, then try again.` };
 
   const grossAmount = roundKobo(session.participants.reduce((sum, p) => sum + Number(p.amountPaid), 0));
   const { feeAmount, netAmount } = await payoutAmounts("MERGED_TRAINING_PAYOUT", grossAmount);
@@ -347,15 +383,13 @@ export async function payFacilitatorForMergedTrainingEvent(
       });
       if (claimed.count !== 1) throw new AlreadyDoneError("This session has already been paid out.");
 
-      await postJournal(
-        {
-          reference,
-          type: "PAYOUT",
-          description: `Facilitator payment for "${session.title}"`,
-          legs: payoutLegs({ payees: payees.map((payee, i) => ({ userId: payee.id, amount: shares[i] })), fee: feeAmount }),
-        },
-        tx
-      );
+      await queueFacilitatorPayouts(tx, {
+        reference,
+        description: `Facilitator payment for "${session.title}"`,
+        payees: payees.map((payee, i) => ({ userId: payee.id, amount: shares[i] })),
+        fee: feeAmount,
+        mergedTrainingEventId: session.id,
+      });
       for (let i = 0; i < payees.length; i++) {
         await tx.trainingPayment.create({
           data: {
@@ -395,8 +429,9 @@ export async function payFacilitatorForMergedTrainingEvent(
         notificationType: "PAYMENT_CONFIRMED",
         message:
           payees.length > 1
-            ? `You've been paid ₦${shares[i].toLocaleString()} as your split of the facilitator payment for "${session.title}".`
-            : `You've been paid ₦${shares[i].toLocaleString()} (after ₦${feeAmount.toLocaleString()} platform fee) for facilitating "${session.title}".`,
+            ? `₦${shares[i].toLocaleString()}, your split of the facilitator payment for "${session.title}", is on its way to your bank account.`
+            : `₦${shares[i].toLocaleString()} (after ₦${feeAmount.toLocaleString()} platform fee) is on its way to your bank account for facilitating "${session.title}".`,
+        link: "/payments",
       })
     )
   );

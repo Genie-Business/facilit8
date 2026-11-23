@@ -8,6 +8,8 @@ import type { Conversation } from "@/lib/generated/prisma/client";
 interface ChatPaymentResult {
   success: boolean;
   error?: string;
+  /** The conversation was already unlocked, so nothing was done (and nothing charged). */
+  alreadyDone?: boolean;
 }
 
 /** Returns the single active ChatPricing row, creating a sensible default if none exists yet. */
@@ -20,7 +22,7 @@ export async function getActiveChatPricing() {
 }
 
 /**
- * The Event Manager pays Facilit8 directly to unlock a conversation: wallet -> revenue, in one
+ * The Event Manager pays Facilit8 directly (through checkout) to unlock a conversation: credit -> revenue, in one
  * transaction with the access being granted. The first payment for a pairing grants access for good
  * (hasChatAccess treats FacilitatorAccess as permanent), so a second payment attempt — a double
  * click — is refused rather than charged.
@@ -28,11 +30,6 @@ export async function getActiveChatPricing() {
 export async function payForChatAccess(conversation: Conversation, payerId: string): Promise<ChatPaymentResult> {
   if (conversation.eventManagerId !== payerId) {
     return { success: false, error: "Only the Event Manager can unlock this conversation." };
-  }
-
-  const payer = await prisma.user.findUnique({ where: { id: payerId } });
-  if (!payer?.depositAccountId) {
-    return { success: false, error: "Your wallet isn't set up yet. Complete KYC first." };
   }
 
   const pricing = await getActiveChatPricing();
@@ -80,7 +77,11 @@ export async function payForChatAccess(conversation: Conversation, payerId: stri
       });
     });
   } catch (err) {
-    return { success: false, error: describeLedgerError(err, "Payment failed. Please try again.") };
+    return {
+      success: false,
+      error: describeLedgerError(err, "Payment failed. Please try again."),
+      alreadyDone: err instanceof AlreadyDoneError,
+    };
   }
 
   await createNotification({

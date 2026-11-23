@@ -8,6 +8,8 @@ import { checkAndUpdateFundingStatus } from "@/lib/services/merged-training-fund
 interface PaymentResult {
   success: boolean;
   error?: string;
+  /** The share was already paid, so nothing was done (and nothing charged). */
+  alreadyDone?: boolean;
 }
 
 export async function payMergedTrainingShare(
@@ -23,8 +25,8 @@ export async function payMergedTrainingShare(
   ]);
   if (!session) return { success: false, error: "Session not found." };
   if (!participant) return { success: false, error: "You haven't joined this session." };
-  if (participant.hasPaid) return { success: false, error: "You've already paid your share." };
-  if (!payer?.depositAccountId) return { success: false, error: "Your wallet isn't set up yet. Complete KYC first." };
+  if (participant.hasPaid) return { success: false, error: "You've already paid your share.", alreadyDone: true };
+  if (!payer) return { success: false, error: "User not found." };
 
   const amount = participant.numDelegates * Number(session.pricePerDelegate);
   const reference = `mtpay_${participant.id}`;
@@ -57,7 +59,11 @@ export async function payMergedTrainingShare(
       });
     });
   } catch (err) {
-    return { success: false, error: describeLedgerError(err, "Payment failed. Please try again.") };
+    return {
+      success: false,
+      error: describeLedgerError(err, "Payment failed. Please try again."),
+      alreadyDone: err instanceof AlreadyDoneError,
+    };
   }
 
   await createNotification({

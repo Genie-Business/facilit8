@@ -13,6 +13,7 @@ import {
   Users,
   BadgeCheck,
   Wallet,
+  Banknote,
 } from "lucide-react";
 
 import { auth } from "@/lib/auth";
@@ -20,6 +21,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/ca
 import { getCronRunStatus } from "@/lib/services/cron-run.service";
 import { getQuickStats } from "@/lib/services/admin-analytics.service";
 import { countOrganizationsInReview } from "@/lib/services/business-verification.service";
+import { prisma } from "@/lib/db";
 import { formatCount } from "@/lib/analytics/format";
 import { StatTile } from "@/components/admin/analytics/stat-tile";
 import "@/components/admin/analytics/analytics.css";
@@ -30,6 +32,7 @@ const SECTIONS = [
   { href: "/admin/content", icon: FileText, title: "Content", description: "FAQ, Privacy, Terms, and contact info." },
   { href: "/admin/activity", icon: Activity, title: "Activity", description: "Recent applications, reviews, and notifications." },
   { href: "/admin/disputes", icon: ShieldAlert, title: "Disputes", description: "Review refund requests for funded training." },
+  { href: "/admin/payouts", icon: Banknote, title: "Payouts", description: "Send the bank transfers facilitators and refunds are waiting for." },
   { href: "/admin/wallets", icon: Wallet, title: "Wallets", description: "Ledger totals, the Paystack balance check and stuck withdrawals." },
   { href: "/admin/organizations", icon: BadgeCheck, title: "Businesses", description: "Approve businesses so their event managers can create events." },
   { href: "/admin/account-recovery", icon: LifeBuoy, title: "Account Recovery", description: "Users with incomplete wallet setup." },
@@ -52,15 +55,18 @@ const CRON_JOBS = [
 
 export default async function AdminHomePage() {
   const session = await auth();
-  const [cronStatuses, stats, organizationsInReview] = await Promise.all([
+  const [cronStatuses, stats, organizationsInReview, payoutsWaiting] = await Promise.all([
     Promise.all(CRON_JOBS.map(async (job) => ({ ...job, ...(await getCronRunStatus(job.jobName, job.intervalMs)) }))),
     getQuickStats(),
     countOrganizationsInReview(),
+    prisma.payoutRequest.count({ where: { status: "PENDING" } }),
   ]);
 
   // The organizations tile says how many are waiting, so a review doesn't depend on anyone remembering to look.
   const baseSections = SECTIONS.map((section) =>
-    section.href === "/admin/organizations" && organizationsInReview > 0
+    section.href === "/admin/payouts" && payoutsWaiting > 0
+      ? { ...section, description: `${payoutsWaiting} waiting to be paid. Send the bank transfers and record them here.` }
+      : section.href === "/admin/organizations" && organizationsInReview > 0
       ? { ...section, description: `${organizationsInReview} waiting for review. Check CAC details and documents to verify them.` }
       : section
   );

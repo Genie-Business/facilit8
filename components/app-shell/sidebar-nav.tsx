@@ -12,7 +12,8 @@ import {
   Handshake,
   MessageCircle,
   Wallet,
-  ShieldCheck,
+  Banknote,
+  Landmark,
   ShieldAlert,
   Tags,
   LayoutGrid,
@@ -62,8 +63,8 @@ const COMMUNICATIONS_LINKS: NavItem[] = [
 const ACCOUNT_LINKS: NavItem[] = [
   { href: "/profile", label: "My Profile", icon: UserCircle },
   { href: "/profile/background", label: "Career Background", icon: History },
-  { href: "/wallet", label: "Wallet", icon: Wallet },
-  { href: "/settings/kyc", label: "Verify Identity", icon: ShieldCheck },
+  { href: "/payments", label: "Payments", icon: Wallet },
+  { href: "/settings/payout-account", label: "Payout Account", icon: Landmark },
 ];
 
 const MISC_LINKS: NavItem[] = [
@@ -79,6 +80,7 @@ const MISC_LINKS: NavItem[] = [
 const ADMIN_BASE_LINKS: (Omit<NavItem, "crossDomain"> & { superAdminOnly?: boolean })[] = [
   { href: "/admin", label: "Admin Home", icon: LayoutGrid },
   { href: "/admin/analytics", label: "Analytics", icon: ChartColumn },
+  { href: "/admin/payouts", label: "Payouts", icon: Banknote },
   { href: "/admin/wallets", label: "Wallets", icon: Wallet },
   { href: "/admin/organizations", label: "Businesses", icon: BadgeCheck },
   { href: "/admin/account-recovery", label: "Account Recovery", icon: LifeBuoy },

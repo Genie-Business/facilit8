@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 
 import { auth } from "@/lib/auth";
+import { walletsEnabled } from "@/lib/wallet/mode";
 import { prisma } from "@/lib/db";
 import { Card, CardContent } from "@/components/ui/card";
 import { WithdrawForm } from "@/components/wallet/withdraw-form";
@@ -13,6 +14,8 @@ import { getFeeSchedule } from "@/lib/services/fee.service";
 import { getWalletBalance } from "@/lib/services/wallet.service";
 
 export default async function WithdrawPage() {
+  // Wallets are off until Facilit8 has a registered Paystack business: payments and payouts live here instead.
+  if (!walletsEnabled()) redirect("/payments");
   const session = await auth();
   if (!session) return null;
 

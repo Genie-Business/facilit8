@@ -30,6 +30,26 @@ export function depositLegs(input: { userId: string; gross: number; paystackFee:
   ];
 }
 
+/**
+ * A buyer paid through Paystack's checkout. `received` is what actually reached Facilit8 (the amount
+ * charged less Paystack's real fee); `credited` is what the buyer is credited towards what they are
+ * buying. They differ only when Paystack's real fee isn't what was estimated (an international card, a
+ * rounding step), and that difference goes to paystack_fees instead of being lost: a negative balance
+ * there is a cost Facilit8 absorbed, a positive one a surplus. The credit is spent straight away by the
+ * purchase itself, so the buyer's own account never keeps a balance.
+ */
+export function checkoutReceiptLegs(input: { userId: string; received: number; credited: number }): JournalLeg[] {
+  positive("received", input.received);
+  positive("credited", input.credited);
+  const variance = (Math.round(input.received * 100) - Math.round(input.credited * 100)) / 100;
+  const legs: JournalLeg[] = [
+    { account: "external", amount: -input.received },
+    { account: `user:${input.userId}`, amount: input.credited },
+  ];
+  if (variance !== 0) legs.push({ account: "paystack_fees", amount: variance });
+  return legs;
+}
+
 /** An Event Manager (or a merged-training participant) pays into escrow. */
 export function fundingLegs(userId: string, amount: number): JournalLeg[] {
   positive("amount", amount);
@@ -57,6 +77,31 @@ export function payoutLegs(input: { payees: { userId: string; amount: number }[]
   }
   if (input.fee > 0) legs.push({ account: "revenue", amount: input.fee });
   return legs;
+}
+
+/**
+ * Escrow releases a facilitator's pay into the payout queue. The net amounts wait in TRANSFERS_PENDING
+ * (money Facilit8 holds that is on its way out) until an admin sends the bank transfer, and `fee` becomes
+ * Facilit8's revenue. What leaves escrow is the net plus the fee: the gross that was funded.
+ */
+export function payoutQueuedLegs(input: { net: number; fee: number }): JournalLeg[] {
+  positive("net", input.net);
+  if (input.fee < 0) throw new RangeError("The fee can't be negative.");
+  const legs: JournalLeg[] = [
+    { account: "escrow", amount: -(Math.round(input.net * 100) + Math.round(input.fee * 100)) / 100 },
+    { account: "transfers_pending", amount: input.net },
+  ];
+  if (input.fee > 0) legs.push({ account: "revenue", amount: input.fee });
+  return legs;
+}
+
+/** Escrow returns money to the person who funded it, into the payout queue (a resolved dispute). */
+export function refundQueuedLegs(amount: number): JournalLeg[] {
+  positive("amount", amount);
+  return [
+    { account: "escrow", amount: -amount },
+    { account: "transfers_pending", amount },
+  ];
 }
 
 /** Escrow returns money to the person who funded it (a resolved dispute). */

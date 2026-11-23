@@ -1,3 +1,5 @@
+import { CHECKOUT_REFERENCE_PREFIX } from "@/lib/paystack/references";
+import { confirmCheckout } from "@/lib/services/checkout.service";
 import { creditDeposit } from "@/lib/services/deposit.service";
 import { activateWallet, rejectKyc } from "@/lib/services/wallet-activation.service";
 import { applyTransferOutcome } from "@/lib/services/withdrawal-settlement.service";
@@ -25,6 +27,21 @@ export async function processPaystackEvent(payload: PaystackEvent): Promise<stri
     // A bank transfer into someone's virtual account (and, in principle, any card payment — those
     // are ignored: the wallet is funded only by bank transfer).
     case "charge.success": {
+      // A checkout payment we started: confirm it with what Paystack just told us (the event is signed).
+      const checkoutReference = text(data.reference);
+      if (checkoutReference?.toLowerCase().startsWith(CHECKOUT_REFERENCE_PREFIX)) {
+        const fee = Number(data.fees ?? 0);
+        const result = await confirmCheckout(checkoutReference, {
+          status: "success",
+          reference: checkoutReference,
+          transactionId: data.id === undefined || data.id === null ? null : String(data.id),
+          amountNaira: Number(data.amount ?? 0) / 100,
+          feeNaira: fee > 0 ? fee / 100 : null,
+          channel: text(data.channel) ?? text(data.authorization?.channel),
+        });
+        return `checkout_${result.outcome}`;
+      }
+
       const channel = text(data.channel) ?? text(data.authorization?.channel);
       if (channel !== "dedicated_nuban") return "ignored_not_a_virtual_account_deposit";
 

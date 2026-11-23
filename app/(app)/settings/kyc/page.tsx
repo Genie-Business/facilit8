@@ -1,4 +1,7 @@
+import { redirect } from "next/navigation";
+
 import { auth } from "@/lib/auth";
+import { walletsEnabled } from "@/lib/wallet/mode";
 import { prisma } from "@/lib/db";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +14,8 @@ import { retryProvisioningAction } from "@/lib/actions/kyc.actions";
 import { getBankOptions } from "@/lib/services/bank-list.service";
 
 export default async function KycPage() {
+  // Identity verification only existed to create a wallet, so it goes with them.
+  if (!walletsEnabled()) redirect("/settings/payout-account");
   const session = await auth();
   if (!session) return null;
 
