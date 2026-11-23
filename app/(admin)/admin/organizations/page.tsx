@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
 import { ExternalLink } from "lucide-react";
 
-import { DOCUMENT_LABELS, listOrganizationsForReview } from "@/lib/services/business-verification.service";
+import { DOCUMENT_LABELS, listAllOrganizations, listOrganizationsForReview } from "@/lib/services/business-verification.service";
 import { REGISTRATION_TYPE_LABELS, formatIndustryLabel } from "@/lib/validation/business";
 import { ApproveOrganizationForm, RejectWithReasonForm } from "@/components/admin/review-organization-forms";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 
 export const metadata: Metadata = {
-  title: "Organizations",
+  title: "Businesses",
   robots: { index: false, follow: false },
 };
 
@@ -26,22 +26,31 @@ const DOCUMENT_STATUS_LABEL: Record<string, string> = {
   REJECTED: "Sent back",
 };
 
+const STATUS_LABEL: Record<string, string> = {
+  UNVERIFIED: "Not approved",
+  AWAITING_DOCUMENTS: "Documents needed",
+  PENDING: "In review",
+  REJECTED: "Declined",
+  VERIFIED: "Approved",
+};
+
 const formatDate = (date: Date | null) =>
   date ? date.toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" }) : "—";
 
 export default async function AdminOrganizationsPage() {
-  const organizations = await listOrganizationsForReview();
+  const [organizations, everyOrganization] = await Promise.all([listOrganizationsForReview(), listAllOrganizations()]);
   const inReview = organizations.filter((organization) => organization.verificationStatus === "PENDING");
   const collecting = organizations.filter((organization) => organization.verificationStatus === "AWAITING_DOCUMENTS");
 
   return (
     <div className="max-w-4xl space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold">Organizations</h1>
+        <h1 className="text-2xl font-semibold">Businesses</h1>
         <p className="text-muted-foreground">
-          Review each organization&apos;s CAC details and documents against the CAC public register. Approving makes it
-          verified, so professionals can affiliate with it; you can also send a single document back, or turn the
-          whole submission down, with a reason the owner will see.
+          A business can register and invite its team straight away, but its event managers can&apos;t create events
+          until you approve it. Review a submission against the CAC public register below, or approve any business
+          directly from the full list at the bottom. You can also send a single document back, turn a submission down,
+          or withdraw an approval, always with a reason the owner will see.
         </p>
       </div>
 
@@ -168,6 +177,54 @@ export default async function AdminOrganizationsPage() {
                     {owner && <p className="text-muted-foreground">{owner.firstName} {owner.lastName} · {owner.email}</p>}
                   </div>
                   <Badge variant="outline">{missing} document{missing === 1 ? "" : "s"} outstanding</Badge>
+                </div>
+              );
+            })
+          )}
+        </CardContent>
+      </Card>
+          <Card>
+        <CardHeader>
+          <CardTitle className="text-base">All businesses</CardTitle>
+          <CardDescription>
+            {everyOrganization.filter((organization) => organization.verificationStatus === "VERIFIED").length} approved of{" "}
+            {everyOrganization.length}. Those needing attention come first.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {everyOrganization.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No businesses have registered yet.</p>
+          ) : (
+            everyOrganization.map((organization) => {
+              const owner = organization.memberships[0]?.user;
+              const status = organization.verificationStatus;
+              return (
+                <div key={organization.id} className="space-y-3 rounded-lg border p-3 text-sm">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="font-medium">{organization.name}</p>
+                      <p className="text-muted-foreground">
+                        {owner ? `${owner.firstName} ${owner.lastName} · ${owner.email}` : "No owner on file"} ·{" "}
+                        {organization._count.memberships} member{organization._count.memberships === 1 ? "" : "s"}
+                      </p>
+                    </div>
+                    <Badge variant={status === "VERIFIED" ? "secondary" : status === "REJECTED" ? "destructive" : "outline"}>
+                      {STATUS_LABEL[status] ?? status}
+                    </Badge>
+                  </div>
+                  {status === "VERIFIED" ? (
+                    <RejectWithReasonForm
+                      idField="organizationId"
+                      id={organization.id}
+                      action="revoke"
+                      placeholder="Why is approval being withdrawn? The owner will see this."
+                      buttonLabel="Withdraw approval"
+                    />
+                  ) : status === "PENDING" ? (
+                    <p className="text-muted-foreground">Its submission is in the review list above.</p>
+                  ) : (
+                    <ApproveOrganizationForm organizationId={organization.id} />
+                  )}
                 </div>
               );
             })

@@ -18,7 +18,8 @@ import {
 } from "@/lib/validation/merged-training";
 import { ActionState, firstFieldErrors } from "@/lib/actions/shared";
 import { siteUrl } from "@/lib/site";
-import { resolveEventVisibility } from "@/lib/services/organization.service";
+import { eventCreationErrorMessage } from "@/lib/organization/event-creation-access";
+import { getEventCreationAccess, resolveEventVisibility } from "@/lib/services/organization.service";
 
 function daysBetween(start: Date, end: Date): number {
   const ms = end.getTime() - start.getTime();
@@ -33,6 +34,12 @@ export async function createMergedTrainingAction(_prev: ActionState, formData: F
     return { error: "Only Event Managers, Professionals, and Facilitators can start a merged training session." };
   }
   const isFacilitatorInitiated = session.user.role === "FACILITATOR";
+
+  // A business's event managers can't start sessions until Facilit8 has approved the business.
+  if (session.user.role === "EVENT_MANAGER") {
+    const blocked = eventCreationErrorMessage(await getEventCreationAccess(session.user.id));
+    if (blocked) return { error: blocked };
+  }
 
   const user = await prisma.user.findUnique({ where: { id: session.user.id } });
   if (!user?.depositAccountId) {

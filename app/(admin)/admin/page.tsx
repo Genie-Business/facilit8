@@ -31,7 +31,7 @@ const SECTIONS = [
   { href: "/admin/activity", icon: Activity, title: "Activity", description: "Recent applications, reviews, and notifications." },
   { href: "/admin/disputes", icon: ShieldAlert, title: "Disputes", description: "Review refund requests for funded training." },
   { href: "/admin/wallets", icon: Wallet, title: "Wallets", description: "Ledger totals, the Paystack balance check and stuck withdrawals." },
-  { href: "/admin/organizations", icon: BadgeCheck, title: "Organizations", description: "Review CAC details and documents to verify organizations." },
+  { href: "/admin/organizations", icon: BadgeCheck, title: "Businesses", description: "Approve businesses so their event managers can create events." },
   { href: "/admin/account-recovery", icon: LifeBuoy, title: "Account Recovery", description: "Users with incomplete wallet setup." },
   { href: "/admin/skills", icon: Tags, title: "Skills", description: "Skills facilitators can select on their profile." },
 ];

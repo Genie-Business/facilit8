@@ -9,7 +9,8 @@ import { generateUniqueSlug } from "@/lib/utils/slug";
 import { eventFormSchema } from "@/lib/validation/event";
 import { ActionState, firstFieldErrors } from "@/lib/actions/shared";
 import { siteUrl } from "@/lib/site";
-import { resolveEventVisibility } from "@/lib/services/organization.service";
+import { eventCreationErrorMessage } from "@/lib/organization/event-creation-access";
+import { getEventCreationAccess, resolveEventVisibility } from "@/lib/services/organization.service";
 
 function daysBetween(start: Date, end: Date): number {
   const ms = end.getTime() - start.getTime();
@@ -21,6 +22,10 @@ export async function createEventAction(_prev: ActionState, formData: FormData):
   if (!session || session.user.role !== "EVENT_MANAGER") {
     return { error: "Only Event Managers can create training events." };
   }
+
+  // A business can't create events until Facilit8 has approved it.
+  const blocked = eventCreationErrorMessage(await getEventCreationAccess(session.user.id));
+  if (blocked) return { error: blocked };
 
   const raw = Object.fromEntries(formData);
   const parsed = eventFormSchema.safeParse({
