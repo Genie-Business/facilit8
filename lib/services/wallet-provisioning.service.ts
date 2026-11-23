@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { createCustomer, createTransferRecipient } from "@/lib/paystack/api";
 import { describePaystackError, isPaystackConfigured } from "@/lib/paystack/client";
+import { walletsEnabled } from "@/lib/wallet/mode";
 
 const NOT_CONFIGURED = "Payments aren't configured yet.";
 
@@ -15,6 +16,9 @@ const NOT_CONFIGURED = "Payments aren't configured yet.";
  * assigns their virtual account (see kyc.service and wallet-activation.service).
  */
 export async function provisionWallet(userId: string): Promise<void> {
+  // Without wallets there is no Paystack customer or transfer recipient to set up.
+  if (!walletsEnabled()) return;
+
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) return;
 
@@ -86,6 +90,24 @@ export async function updateLinkedBankAccount(
   userId: string,
   params: { bankCode: string; bankName: string; accountNumber: string; accountName: string }
 ): Promise<UpdateLinkedBankAccountResult> {
+  // Without wallets the account is only where Facilit8 sends payouts, so it is just saved: there is no
+  // Paystack transfer recipient to create.
+  if (!walletsEnabled()) {
+    await prisma.user.update({
+      where: { id: userId },
+      data: {
+        linkedBankCode: params.bankCode,
+        linkedBankName: params.bankName,
+        linkedAccountNumber: params.accountNumber,
+        linkedAccountName: params.accountName,
+        paystackRecipientCode: null,
+        vaCreationFailed: false,
+        vaFailureReason: null,
+      },
+    });
+    return { success: true };
+  }
+
   if (!isPaystackConfigured()) return { success: false, error: NOT_CONFIGURED };
 
   try {

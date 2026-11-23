@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 
 import { auth } from "@/lib/auth";
 import { sendAweMessage, createAweConversation, type AweMessagePayload } from "@/lib/services/awe-chat.service";
-import { subscribeToAwe, cancelAweSubscription } from "@/lib/services/awe-subscription.service";
+import { cancelAweSubscription } from "@/lib/services/awe-subscription.service";
+import { startAweSubscriptionCheckout } from "@/lib/services/checkout-starters.service";
 import { aweMessageFormSchema } from "@/lib/validation/awe-chat";
 import { ActionState, firstFieldErrors } from "@/lib/actions/shared";
 import { siteUrl } from "@/lib/site";
@@ -59,11 +60,11 @@ export async function subscribeToAweAction(_prev: ActionState, _formData: FormDa
   const session = await auth();
   if (!session) return { error: "Not authenticated." };
 
-  const result = await subscribeToAwe(session.user.id);
+  // Subscribing means paying through Paystack's checkout; access starts when the payment is confirmed.
+  const result = await startAweSubscriptionCheckout(session.user.id);
   if (!result.success) return { error: result.error };
 
-  revalidatePath("/awe");
-  redirect("/awe");
+  redirect(result.url);
 }
 
 export async function cancelAweSubscriptionAction(): Promise<void> {

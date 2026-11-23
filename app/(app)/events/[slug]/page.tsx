@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db";
 import { deleteEventAction, expressInterestAction, withdrawInterestAction } from "@/lib/actions/event.actions";
 import { completeEventAction } from "@/lib/actions/event-funding.actions";
 import { FundEventButton } from "@/components/events/fund-event-button";
+import { checkoutPrice } from "@/lib/paystack/checkout-fees";
 import { RaiseDisputeForm } from "@/components/events/raise-dispute-form";
 import { MilestonesSection } from "@/components/events/milestones-section";
 import { eventStatus } from "@/lib/utils/event-status";
@@ -131,7 +132,9 @@ export default async function EventDetailPage({ params }: { params: Promise<{ sl
           >
             {isOwner && (
               <>
-                {!event.paymentConfirmed && <FundEventButton slug={event.slug} eventId={event.id} />}
+                {!event.paymentConfirmed && (
+                  <FundEventButton slug={event.slug} eventId={event.id} price={checkoutPrice(Number(event.trainingBudget))} />
+                )}
 
                 {event.paymentConfirmed && (
                   <Link href={`/events/${event.slug}/applications`} className="btn btn--primary">

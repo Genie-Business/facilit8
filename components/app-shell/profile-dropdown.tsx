@@ -67,13 +67,13 @@ export function ProfileDropdown({
               <UserCircle />
               My Profile
             </Link>
-            <Link className="dd-menu-item" href="/settings/kyc" onClick={() => setOpen(false)}>
+            <Link className="dd-menu-item" href="/settings/payout-account" onClick={() => setOpen(false)}>
               <ShieldCheck />
-              Verify Identity
+              Payout Account
             </Link>
-            <Link className="dd-menu-item" href="/wallet" onClick={() => setOpen(false)}>
+            <Link className="dd-menu-item" href="/payments" onClick={() => setOpen(false)}>
               <Settings />
-              Wallet Settings
+              Payments
             </Link>
           </>
         )}

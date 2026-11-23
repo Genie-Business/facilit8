@@ -49,5 +49,7 @@ export async function updateLinkedBankAccountAction(_prev: ActionState, formData
 
   revalidatePath("/wallet/withdraw");
   revalidatePath("/wallet");
-  return { success: "Withdrawal account updated." };
+  revalidatePath("/payments");
+  revalidatePath("/settings/payout-account");
+  return { success: "Payout account saved." };
 }

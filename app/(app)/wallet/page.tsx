@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { ArrowUpRight, History, ShieldCheck } from "lucide-react";
 
+import { redirect } from "next/navigation";
+
 import { auth } from "@/lib/auth";
+import { walletsEnabled } from "@/lib/wallet/mode";
 import { prisma } from "@/lib/db";
 import { getWalletBalance } from "@/lib/services/wallet.service";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,6 +12,8 @@ import { Button } from "@/components/ui/button";
 import { FundingDetails } from "@/components/wallet/funding-details";
 
 export default async function WalletPage() {
+  // Wallets are off until Facilit8 has a registered Paystack business: payments and payouts live here instead.
+  if (!walletsEnabled()) redirect("/payments");
   const session = await auth();
   if (!session) return null;
 

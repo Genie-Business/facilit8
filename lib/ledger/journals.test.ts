@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   chargeLegs,
+  checkoutReceiptLegs,
   depositLegs,
   fundingLegs,
   payoutLegs,
+  payoutQueuedLegs,
+  refundQueuedLegs,
   refundLegs,
   withdrawalHoldLegs,
   withdrawalReleaseLegs,
@@ -119,5 +122,72 @@ describe("bad input is refused, not posted", () => {
 
   it("rejects a payout with nobody to pay", () => {
     expect(() => payoutLegs({ payees: [], fee: 10 })).toThrow(RangeError);
+  });
+});
+
+describe("checkoutReceiptLegs", () => {
+  it("credits the buyer what they bought and records what arrived, balancing to zero", () => {
+    const legs = checkoutReceiptLegs({ userId: "u1", received: 50_000, credited: 50_000 });
+    expect(sumKobo(legs)).toBe(0);
+    expect(amountOn(legs, "external")).toBe(-50_000);
+    expect(amountOn(legs, "user:u1")).toBe(50_000);
+    expect(legs.some((leg) => leg.account === "paystack_fees")).toBe(false);
+  });
+
+  it("books a fee that was higher than estimated as a cost Facilit8 absorbed", () => {
+    const legs = checkoutReceiptLegs({ userId: "u1", received: 49_900, credited: 50_000 });
+    expect(sumKobo(legs)).toBe(0);
+    expect(amountOn(legs, "paystack_fees")).toBe(-100);
+  });
+
+  it("books a fee that was lower than estimated as a surplus", () => {
+    const legs = checkoutReceiptLegs({ userId: "u1", received: 50_012.5, credited: 50_000 });
+    expect(sumKobo(legs)).toBe(0);
+    expect(amountOn(legs, "paystack_fees")).toBe(12.5);
+  });
+
+  it("refuses nothing-to-credit amounts", () => {
+    expect(() => checkoutReceiptLegs({ userId: "u1", received: 0, credited: 100 })).toThrow(RangeError);
+    expect(() => checkoutReceiptLegs({ userId: "u1", received: 100, credited: 0 })).toThrow(RangeError);
+  });
+});
+
+describe("the payout queue", () => {
+  it("moves a facilitator's pay from escrow into the queue, keeping the fee as revenue", () => {
+    const legs = payoutQueuedLegs({ net: 45_000, fee: 5_000 });
+    expect(sumKobo(legs)).toBe(0);
+    expect(amountOn(legs, "escrow")).toBe(-50_000);
+    expect(amountOn(legs, "transfers_pending")).toBe(45_000);
+    expect(amountOn(legs, "revenue")).toBe(5_000);
+  });
+
+  it("books no revenue leg when there is no fee", () => {
+    const legs = payoutQueuedLegs({ net: 10_000, fee: 0 });
+    expect(sumKobo(legs)).toBe(0);
+    expect(legs.some((leg) => leg.account === "revenue")).toBe(false);
+  });
+
+  it("is exact to the kobo", () => {
+    expect(sumKobo(payoutQueuedLegs({ net: 33_333.33, fee: 1_666.67 }))).toBe(0);
+  });
+
+  it("queues a refund out of escrow", () => {
+    const legs = refundQueuedLegs(25_000);
+    expect(sumKobo(legs)).toBe(0);
+    expect(amountOn(legs, "escrow")).toBe(-25_000);
+    expect(amountOn(legs, "transfers_pending")).toBe(25_000);
+  });
+
+  it("sending it, the existing settlement entries take it out of the queue", () => {
+    const legs = withdrawalSettleLegs({ debit: 45_000, facilit8Fee: 0, transferred: 45_000 });
+    expect(sumKobo(legs)).toBe(0);
+    expect(amountOn(legs, "transfers_pending")).toBe(-45_000);
+    expect(amountOn(legs, "external")).toBe(45_000);
+  });
+
+  it("refuses an empty payout", () => {
+    expect(() => payoutQueuedLegs({ net: 0, fee: 100 })).toThrow(RangeError);
+    expect(() => refundQueuedLegs(0)).toThrow(RangeError);
+    expect(() => payoutQueuedLegs({ net: 100, fee: -1 })).toThrow(RangeError);
   });
 });

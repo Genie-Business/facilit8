@@ -1,7 +1,6 @@
 import { prisma } from "@/lib/db";
 import { createNotification } from "@/lib/services/notification.service";
 import { getActiveAwePricing } from "@/lib/services/awe-pricing.service";
-import { chargeAweSubscriptionPeriod } from "@/lib/services/awe-subscription.service";
 
 const FAILURE_THRESHOLD = 3;
 
@@ -27,20 +26,20 @@ async function recordFailedCharge(
   });
 
   const message = escalateToPastDue
-    ? "Your Awé subscription payment failed and access has been paused. Add funds to your wallet to resume."
-    : `Your Awé subscription payment failed${errorMessage ? `: ${errorMessage}` : ""}. We'll retry automatically.`;
+    ? "Your Awé subscription has run out and access has been paused. Renew it any time to resume."
+    : `Your Awé subscription is due for renewal${errorMessage ? `: ${errorMessage}` : ""}. Renew with a quick payment to keep your access.`;
 
   await createNotification({
     userId: subscription.userId,
     notificationType: "AWE_SUBSCRIPTION_PAYMENT_FAILED",
     message,
     link: "/awe/subscribe",
-    email: { subject: "Your Awé subscription payment failed", html: `<p>${message}</p>` },
+    email: { subject: "Your Awé subscription is due for renewal", html: `<p>${message}</p>` },
   });
 }
 
 /**
- * Cron entry point: finds every subscription due for renewal and charges it. One
+ * Cron entry point: finds every subscription due for renewal and reminds its owner to renew. One
  * subscriber's failure never blocks the rest of the batch (each is caught individually),
  * matching lib/services/webhook-reconciliation.service.ts's pattern. A subscription that
  * fails keeps its nextBillingAt in the past, so the next daily run retries it
@@ -58,21 +57,18 @@ export async function processDueAweBilling(): Promise<BillingResult> {
     },
   });
 
-  let charged = 0;
+  const charged = 0; // nothing is charged here any more; subscribers pay through checkout
   let failed = 0;
 
+  // Payments are made by the subscriber through checkout, so there is nothing to charge here: a due
+  // subscription gets a reminder with the link to renew. `failed` counts the reminders sent, and after
+  // FAILURE_THRESHOLD of them (one a day) the subscription is paused.
   for (const subscription of dueSubscriptions) {
     try {
-      const result = await chargeAweSubscriptionPeriod(subscription.userId, pricing);
-      if (result.success) {
-        charged += 1;
-      } else {
-        failed += 1;
-        await recordFailedCharge(subscription, result.error);
-      }
-    } catch (err) {
       failed += 1;
-      await recordFailedCharge(subscription, err instanceof Error ? err.message : "Unknown error");
+      await recordFailedCharge(subscription);
+    } catch (err) {
+      console.error(`Couldn't send the Awé renewal reminder to ${subscription.userId}:`, err);
     }
   }
 

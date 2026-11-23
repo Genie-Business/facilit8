@@ -217,6 +217,8 @@ model User {
   passwordResetTokens   PasswordResetToken[]
   accountRecoveryTokens AccountRecoveryToken[]
   transactions          Transaction[]
+  checkoutPayments      CheckoutPayment[]
+  payoutRequests        PayoutRequest[]
 
   eventsAsCompany          TrainingEvent[]   @relation("CompanyEvents")
   eventsSelectedAsTrainer  TrainingEvent[]   @relation("SelectedTrainer")
@@ -428,6 +430,100 @@ model PaystackWebhookEvent {
 
   @@index([eventType])
   @@index([processed, receivedAt])
+}
+
+// ---------- Checkout payments and payout requests (money in by checkout, money out by an admin) ----------
+//
+// Facilit8 doesn't hold user balances at Paystack. A person pays for what they are buying (funding an
+// event, a merged-training share, a chat unlock) through Paystack's hosted checkout; the money settles
+// to Facilit8's bank account and is recorded in the ledger as escrow. When it is time to pay a
+// facilitator (or return money after a dispute), a PayoutRequest is queued for an admin, who sends the
+// bank transfer and records its reference. The ledger accounts are the same ones as before.
+
+enum CheckoutPurpose {
+  EVENT_FUNDING
+  MERGED_FUNDING
+  CHAT_ACCESS
+  AWE_SUBSCRIPTION
+}
+
+enum CheckoutStatus {
+  PENDING // created; waiting for the person to pay
+  PAID // Paystack confirmed it and the ledger has the money; the purchase isn't applied yet
+  APPLIED // the purchase went through (event funded, access unlocked, ...)
+  FAILED // Paystack says it failed or was abandoned
+  NEEDS_ATTENTION // paid, but the purchase couldn't be applied: an admin has to look
+  REFUNDED // paid, couldn't be applied, and the money has been queued to go back to the buyer
+}
+
+model CheckoutPayment {
+  id        String          @id @default(cuid())
+  reference String          @unique
+  purpose   CheckoutPurpose
+  userId    String
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // What it is for (one of these, according to the purpose).
+  trainingEventId       String?
+  mergedTrainingEventId String?
+  conversationId        String?
+
+  // `amount` is what the purchase costs; `grossAmount` is what the person is charged at checkout:
+  // the cost plus Paystack's expected fee, which the buyer bears.
+  amount                Decimal        @db.Decimal(14, 2)
+  grossAmount           Decimal        @db.Decimal(14, 2)
+  paystackFee           Decimal?       @db.Decimal(14, 2)
+  paystackTransactionId String?        @unique
+  channel               String?
+  status                CheckoutStatus @default(PENDING)
+  failureReason         String?
+  paidAt                DateTime?
+  appliedAt             DateTime?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+}
+
+enum PayoutRequestKind {
+  FACILITATOR_PAYOUT
+  REFUND
+}
+
+enum PayoutRequestStatus {
+  PENDING
+  PAID
+}
+
+model PayoutRequest {
+  id          String              @id @default(cuid())
+  reference   String              @unique
+  kind        PayoutRequestKind
+  userId      String // who is to be paid
+  user        User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  amount      Decimal             @db.Decimal(14, 2)
+  description String
+  status      PayoutRequestStatus @default(PENDING)
+
+  trainingEventId       String?
+  mergedTrainingEventId String?
+
+  // The recipient's bank account as it was when the request was made, so changing it afterwards
+  // can't redirect a payout that is already queued.
+  bankName      String?
+  bankCode      String?
+  accountNumber String?
+  accountName   String?
+
+  bankReference String? // the reference of the bank transfer the admin sent
+  paidAt        DateTime?
+  paidById      String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
 }
 
 // Fixes Django's duplicate PlatformFee / PlatformFeeMergerTraining models.

@@ -7,7 +7,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { generateUniqueSlug } from "@/lib/utils/slug";
 import { createNotification } from "@/lib/services/notification.service";
-import { payMergedTrainingShare } from "@/lib/services/merged-training-payment.service";
+import { startMergedShareCheckout } from "@/lib/services/checkout-starters.service";
 import { payFacilitatorForMergedTrainingEvent } from "@/lib/services/payout.service";
 import { castVote } from "@/lib/services/merged-training-voting.service";
 import { inviteCoFacilitators, respondToCoFacilitatorInvite } from "@/lib/services/merged-training-co-facilitator.service";
@@ -42,9 +42,7 @@ export async function createMergedTrainingAction(_prev: ActionState, formData: F
   }
 
   const user = await prisma.user.findUnique({ where: { id: session.user.id } });
-  if (!user?.depositAccountId) {
-    return { error: "Your wallet isn't set up yet. Complete KYC before starting a session." };
-  }
+  if (!user) return { error: "User not found." };
 
   const raw = Object.fromEntries(formData);
   const parsed = mergedTrainingFormSchema.safeParse({
@@ -246,11 +244,12 @@ export async function payMergedTrainingShareAction(_prev: ActionState, formData:
     return { error: "Missing session." };
   }
 
-  const result = await payMergedTrainingShare(mergedTrainingEventId, session.user.id);
+  // Paying a share means paying through Paystack's checkout; the share is recorded as paid when the
+  // payment is confirmed (see /pay/return and the Paystack webhook).
+  const result = await startMergedShareCheckout(mergedTrainingEventId, session.user.id);
   if (!result.success) return { error: result.error };
 
-  revalidatePath(`/merged-trainings/${slug}`);
-  redirect(`/merged-trainings/${slug}`);
+  redirect(result.url);
 }
 
 export async function applyToMergedEventAction(_prev: ActionState, formData: FormData): Promise<ActionState> {

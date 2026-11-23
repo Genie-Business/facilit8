@@ -5,6 +5,7 @@ import { auth } from "@/lib/auth";
 import { getActiveAwePricing } from "@/lib/services/awe-pricing.service";
 import { hasAweAccess } from "@/lib/services/awe-subscription.service";
 import { SubscribeToAweForm } from "@/components/awe/subscribe-to-awe-form";
+import { checkoutPrice } from "@/lib/paystack/checkout-fees";
 
 export const metadata: Metadata = {
   title: "Subscribe to Awé",
@@ -44,13 +45,13 @@ export default async function AweSubscribePage() {
               ₦{Number(pricing.monthlyPrice).toLocaleString()}
             </p>
             <p style={{ color: "var(--t-muted)", fontSize: 12.5 }}>
-              {pricing.durationDays} days of access, billed from your Facilit8 wallet
+              {pricing.durationDays} days of access, paid through Paystack
             </p>
           </div>
         )}
 
         <div style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid var(--border-soft)" }}>
-          <SubscribeToAweForm />
+          <SubscribeToAweForm price={checkoutPrice(Number(pricing.monthlyPrice))} />
         </div>
       </div>
     </div>

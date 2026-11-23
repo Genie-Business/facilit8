@@ -9,6 +9,8 @@ import type { AwePricing } from "@/lib/generated/prisma/client";
 interface AweChargeResult {
   success: boolean;
   error?: string;
+  /** The subscription was already active, so nothing was done (and nothing charged). */
+  alreadyDone?: boolean;
 }
 
 export async function hasAweAccess(userId: string): Promise<boolean> {
@@ -20,7 +22,8 @@ export async function hasAweAccess(userId: string): Promise<boolean> {
 }
 
 /**
- * Charges one billing period against the user's wallet and rolls their AweSubscription forward.
+ * Takes one billing period from the credit the user's checkout payment just put on their account and rolls
+ * their AweSubscription forward.
  * Shared by the first-time subscribe flow and the billing cron's renewal path, so the charging
  * mechanics exist exactly once. Never throws; returns {success, error}.
  *
@@ -30,11 +33,6 @@ export async function hasAweAccess(userId: string): Promise<boolean> {
  * been paid for, so the second attempt is refused and nothing is charged.
  */
 export async function chargeAweSubscriptionPeriod(userId: string, pricing: AwePricing): Promise<AweChargeResult> {
-  const payer = await prisma.user.findUnique({ where: { id: userId } });
-  if (!payer?.depositAccountId) {
-    return { success: false, error: "Your wallet isn't set up yet. Complete KYC first." };
-  }
-
   const amount = Number(pricing.monthlyPrice);
   const reference = `awesub_${userId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 
@@ -103,7 +101,11 @@ export async function chargeAweSubscriptionPeriod(userId: string, pricing: AwePr
     });
     return { success: true };
   } catch (err) {
-    return { success: false, error: describeLedgerError(err, "Payment failed. Please try again.") };
+    return {
+      success: false,
+      error: describeLedgerError(err, "Payment failed. Please try again."),
+      alreadyDone: err instanceof AlreadyDoneError,
+    };
   }
 }
 

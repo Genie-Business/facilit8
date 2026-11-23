@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { getOrCreateConversation, hasChatAccess, sendMessage } from "@/lib/services/chat.service";
-import { payForChatAccess } from "@/lib/services/chat-payment.service";
+import { startChatUnlockCheckout } from "@/lib/services/checkout-starters.service";
 import { messageFormSchema } from "@/lib/validation/chat";
 import { ActionState, firstFieldErrors } from "@/lib/actions/shared";
 
@@ -62,9 +62,9 @@ export async function payForChatAction(_prev: ActionState, formData: FormData): 
   const conversation = await prisma.conversation.findUnique({ where: { slug } });
   if (!conversation) return { error: "Conversation not found." };
 
-  const result = await payForChatAccess(conversation, session.user.id);
+  // Unlocking means paying through Paystack's checkout; access is granted when the payment is confirmed.
+  const result = await startChatUnlockCheckout(conversation, session.user.id);
   if (!result.success) return { error: result.error };
 
-  revalidatePath(`/chat/${slug}`);
-  redirect(`/chat/${slug}`);
+  redirect(result.url);
 }

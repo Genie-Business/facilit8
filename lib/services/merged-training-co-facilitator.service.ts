@@ -51,6 +51,6 @@ export async function respondToCoFacilitatorInvite(id: string, facilitatorId: st
 export async function getConfirmedCoFacilitators(mergedTrainingEventId: string) {
   return prisma.mergedTrainingCoFacilitator.findMany({
     where: { mergedTrainingEventId, status: "CONFIRMED" },
-    include: { facilitator: { select: { id: true, depositAccountId: true, firstName: true, lastName: true } } },
+    include: { facilitator: { select: { id: true, linkedBankCode: true, linkedAccountNumber: true, linkedAccountName: true, firstName: true, lastName: true } } },
   });
 }

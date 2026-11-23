@@ -18,6 +18,8 @@ const APP_PATH_PREFIXES = [
   "/profile",
   "/settings",
   "/wallet",
+  "/pay",
+  "/payments",
   "/events",
   "/my-events",
   "/applications",
