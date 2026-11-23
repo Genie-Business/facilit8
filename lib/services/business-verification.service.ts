@@ -10,9 +10,13 @@ import { createNotification } from "./notification.service";
  * individual documents back with a reason.
  *
  *   UNVERIFIED --submit details--> AWAITING_DOCUMENTS --last document uploaded--> PENDING (in review)
- *   PENDING --approve--> VERIFIED
+ *   (any status but VERIFIED) --approve--> VERIFIED   (an admin can approve straight away: the review is
+ *                                                      a convenience, not a prerequisite)
  *   PENDING --reject one document--> AWAITING_DOCUMENTS (that document goes back to REJECTED)
  *   PENDING --reject the organization--> REJECTED --submit details again--> AWAITING_DOCUMENTS
+ *   VERIFIED --withdraw approval--> REJECTED (with a reason) --submit details again--> AWAITING_DOCUMENTS
+ *
+ * Approval is what lets a business's event managers create events (see getEventCreationAccess).
  *
  * Every transition is claimed with a conditional update on the current status, and the organization's
  * row is locked while documents are counted, so two people acting at once (two uploads, or an upload
@@ -68,9 +72,13 @@ async function notifyOwners(organizationId: string, message: string) {
     where: { organizationId, role: "OWNER", status: "APPROVED" },
     select: { userId: true },
   });
+  // The decision is already saved by the time we tell the owner, so a failed notification (the realtime
+  // push being unreachable, say) must not make the admin think the decision itself failed.
   await Promise.all(
     owners.map((owner) =>
-      createNotification({ userId: owner.userId, notificationType: "KYC_STATUS", message, link: "/organization/verify" })
+      createNotification({ userId: owner.userId, notificationType: "KYC_STATUS", message, link: "/organization/verify" }).catch((err) =>
+        console.error(`Couldn't notify ${owner.userId} about their organization's verification:`, err)
+      )
     )
   );
 }
@@ -216,7 +224,7 @@ export async function approveOrganization(organizationId: string, adminId: strin
   const organization = await inTransaction(async (tx) => {
     await lockOrganization(tx, organizationId);
     const claimed = await tx.organization.updateMany({
-      where: { id: organizationId, verificationStatus: "PENDING" },
+      where: { id: organizationId, verificationStatus: { not: "VERIFIED" } },
       data: { verificationStatus: "VERIFIED", verificationFailedReason: null, verificationReviewedAt: new Date(), verificationReviewedById: adminId },
     });
     if (claimed.count !== 1) return null;
@@ -226,10 +234,51 @@ export async function approveOrganization(organizationId: string, adminId: strin
     });
     return tx.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { name: true } });
   });
-  if (!organization) return { success: false, error: "This organization isn't waiting for review any more." };
+  if (!organization) return { success: false, error: "This organization is already approved." };
 
-  await notifyOwners(organizationId, `${organization.name} is now verified. Professionals can affiliate with it.`);
+  await notifyOwners(organizationId, `${organization.name} is approved. Your event managers can now create events, and professionals can affiliate with it.`);
   return { success: true };
+}
+
+/**
+ * Takes an approval back: the organization returns to "not approved" with a reason the owner sees, and
+ * can submit again. Events it already created are untouched; it just can't create new ones.
+ */
+export async function revokeOrganizationApproval(organizationId: string, adminId: string, reason: string): Promise<Result> {
+  const organization = await inTransaction(async (tx) => {
+    await lockOrganization(tx, organizationId);
+    const claimed = await tx.organization.updateMany({
+      where: { id: organizationId, verificationStatus: "VERIFIED" },
+      data: { verificationStatus: "REJECTED", verificationFailedReason: reason, verificationReviewedAt: new Date(), verificationReviewedById: adminId },
+    });
+    if (claimed.count !== 1) return null;
+    return tx.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { name: true } });
+  });
+  if (!organization) return { success: false, error: "This organization isn't approved." };
+
+  await notifyOwners(organizationId, `Approval for ${organization.name} was withdrawn: ${reason}`);
+  return { success: true };
+}
+
+const STATUS_ORDER = ["PENDING", "AWAITING_DOCUMENTS", "UNVERIFIED", "REJECTED", "VERIFIED"] as const;
+
+/** Every organization, for the admin's full list: the ones that need attention first, then by name. */
+export async function listAllOrganizations() {
+  const organizations = await prisma.organization.findMany({
+    include: {
+      memberships: {
+        where: { role: "OWNER", status: "APPROVED" },
+        include: { user: { select: { firstName: true, lastName: true, email: true } } },
+      },
+      _count: { select: { memberships: { where: { status: "APPROVED" } } } },
+    },
+    orderBy: { name: "asc" },
+  });
+  return organizations.sort(
+    (a, b) =>
+      STATUS_ORDER.indexOf(a.verificationStatus as (typeof STATUS_ORDER)[number]) -
+        STATUS_ORDER.indexOf(b.verificationStatus as (typeof STATUS_ORDER)[number]) || a.name.localeCompare(b.name)
+  );
 }
 
 /** Sends one document back: the organization returns to collecting documents until it's replaced. */

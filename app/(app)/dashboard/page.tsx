@@ -16,7 +16,8 @@ import {
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { getWalletBalance } from "@/lib/services/wallet.service";
-import { getUserOrganizationMembership, listPendingMembershipRequests } from "@/lib/services/organization.service";
+import { describeEventCreationBlock } from "@/lib/organization/event-creation-access";
+import { getEventCreationAccess, getUserOrganizationMembership, listPendingMembershipRequests } from "@/lib/services/organization.service";
 import { eventStatus } from "@/lib/utils/event-status";
 import { MembershipRequestRow } from "@/components/dashboard/membership-request-row";
 import { CopyButton } from "@/components/ui/copy-button";
@@ -118,6 +119,7 @@ export default async function DashboardPage() {
   // user would keep being greeted by their old name until they signed in again.
   const firstName = onboarding?.firstName ?? session.user.name?.split(" ")[0] ?? "there";
   const showOnboardingNudge = !!onboarding?.onboardingSkippedAt && !onboarding?.onboardingCompletedAt;
+  const eventBlock = isEventManager ? describeEventCreationBlock(await getEventCreationAccess(userId)) : null;
 
   return (
     <>
@@ -138,6 +140,32 @@ export default async function DashboardPage() {
           ))}
         </div>
       </section>
+
+      {eventBlock && (
+        <section
+          className="card"
+          style={{
+            display: "flex",
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 16,
+            flexWrap: "wrap",
+            marginBottom: 20,
+            borderLeft: "3px solid var(--warning)",
+          }}
+        >
+          <div style={{ maxWidth: 640 }}>
+            <p style={{ fontWeight: 600, marginBottom: 2 }}>{eventBlock.title}</p>
+            <p style={{ fontSize: 13, color: "var(--t-muted)" }}>{eventBlock.body}</p>
+          </div>
+          {eventBlock.action && (
+            <Link href={eventBlock.action.href} className="btn btn--primary">
+              {eventBlock.action.label}
+            </Link>
+          )}
+        </section>
+      )}
 
       {showOnboardingNudge && (
         <section

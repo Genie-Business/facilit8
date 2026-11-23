@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import type { EventCreationAccess } from "@/lib/organization/event-creation-access";
 import { generateUniqueSlug } from "@/lib/utils/slug";
 
 /**
@@ -123,6 +124,40 @@ export async function getApprovedOrganizationId(userId: string): Promise<string 
     select: { organizationId: true },
   });
   return membership?.organizationId ?? null;
+}
+
+/**
+ * Whether this person may create events. A business event manager (one who gave a company name at
+ * signup) needs an APPROVED membership in a business that an admin has VERIFIED; until then they can
+ * still register, be invited and use the rest of the app. Individual event managers are unaffected.
+ * Only event managers are asked: other roles never create events through this path.
+ */
+export async function getEventCreationAccess(userId: string): Promise<EventCreationAccess> {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { organization: true } });
+  if (!user?.organization) return { allowed: true };
+
+  const membership = await prisma.organizationMembership.findFirst({
+    where: { userId },
+    include: { organization: { select: { name: true, verificationStatus: true, verificationFailedReason: true } } },
+    orderBy: { requestedAt: "desc" },
+  });
+  if (!membership) return { allowed: false, reason: "no_membership" };
+
+  const organizationName = membership.organization.name;
+  if (membership.status === "PENDING") return { allowed: false, reason: "membership_pending", organizationName };
+  if (membership.status === "REJECTED") return { allowed: false, reason: "membership_declined", organizationName };
+
+  const status = membership.organization.verificationStatus;
+  if (status === "VERIFIED") return { allowed: true };
+
+  return {
+    allowed: false,
+    reason: "business_not_approved",
+    organizationName,
+    status,
+    failedReason: membership.organization.verificationFailedReason,
+    isOwner: membership.role === "OWNER",
+  };
 }
 
 /** OWNER/MANAGER only — same authorization level as other org-scoped writes (invites,

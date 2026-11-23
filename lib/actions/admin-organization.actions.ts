@@ -4,7 +4,12 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { requireAdmin } from "@/lib/auth/admin-guard";
-import { approveOrganization, rejectOrganization, rejectOrganizationDocument } from "@/lib/services/business-verification.service";
+import {
+  approveOrganization,
+  rejectOrganization,
+  rejectOrganizationDocument,
+  revokeOrganizationApproval,
+} from "@/lib/services/business-verification.service";
 import { ActionState, firstFieldErrors } from "@/lib/actions/shared";
 
 const reasonSchema = z.object({
@@ -20,7 +25,7 @@ export async function approveOrganizationAction(_prev: ActionState, formData: Fo
   if (!result.success) return { error: result.error };
 
   revalidatePath("/admin/organizations");
-  return { success: "Organization verified." };
+  return { success: "Business approved. Its event managers can now create events." };
 }
 
 export async function rejectOrganizationAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -51,4 +56,19 @@ export async function rejectOrganizationDocumentAction(_prev: ActionState, formD
 
   revalidatePath("/admin/organizations");
   return { success: "Document sent back. The owner has been told why." };
+}
+
+export async function revokeOrganizationApprovalAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const session = await requireAdmin();
+  const organizationId = formData.get("organizationId");
+  if (typeof organizationId !== "string" || !organizationId) return { error: "Missing organization." };
+
+  const parsed = reasonSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { fieldErrors: firstFieldErrors(parsed.error.flatten().fieldErrors) };
+
+  const result = await revokeOrganizationApproval(organizationId, session.user.id, parsed.data.reason);
+  if (!result.success) return { error: result.error };
+
+  revalidatePath("/admin/organizations");
+  return { success: "Approval withdrawn. The owner has been told why." };
 }

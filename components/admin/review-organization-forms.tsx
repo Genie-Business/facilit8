@@ -6,6 +6,7 @@ import {
   approveOrganizationAction,
   rejectOrganizationAction,
   rejectOrganizationDocumentAction,
+  revokeOrganizationApprovalAction,
 } from "@/lib/actions/admin-organization.actions";
 import type { ActionState } from "@/lib/actions/shared";
 import { Button } from "@/components/ui/button";
@@ -34,7 +35,7 @@ export function ApproveOrganizationForm({ organizationId }: { organizationId: st
         </Alert>
       )}
       <Button type="submit" size="sm" disabled={pending}>
-        {pending ? "Approving..." : "Approve organization"}
+        {pending ? "Approving…" : "Approve business"}
       </Button>
     </form>
   );
@@ -50,12 +51,16 @@ export function RejectWithReasonForm({
 }: {
   idField: "organizationId" | "documentId";
   id: string;
-  action: "document" | "organization";
+  action: "document" | "organization" | "revoke";
   placeholder: string;
   buttonLabel: string;
 }) {
   const [state, formAction, pending] = useActionState(
-    action === "document" ? rejectOrganizationDocumentAction : rejectOrganizationAction,
+    action === "document"
+      ? rejectOrganizationDocumentAction
+      : action === "revoke"
+        ? revokeOrganizationApprovalAction
+        : rejectOrganizationAction,
     initialState
   );
 
